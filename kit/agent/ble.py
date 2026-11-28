@@ -1,7 +1,6 @@
 """The kit's Bluetooth LE service, on BlueZ 5.53 over D-Bus. Needs root. Lessons behind every odd line here are in
 kit/spike/RESULT.md. Python 3.8 with the dbus and gi modules that ship on the kit."""
 import sys
-import threading
 import time
 from typing import Callable
 
@@ -11,7 +10,7 @@ import dbus.mainloop.glib
 import dbus.service
 from gi.repository import GLib
 
-from . import btreset, mgmt
+from . import mgmt
 from .protocol import Deframer, frame
 
 SVC = "d37e0001-5c4a-4b1e-9f6a-0d5e7e2a5992"
@@ -138,10 +137,6 @@ class Peripheral:
         self._deframers = {}
         self._connected = set()
         self._registering = False
-        self._ready = False                  # adapter set up and our service registered; False again if it goes
-        self._watch = btreset.AdapterWatch()
-        self._resetting = False
-        self._said_waiting = False
         self.cmd = _Chrc(self.bus, "cmd", CMD, ["write-without-response", "encrypt-write"], on_write=self._written)
         self.sta = _Chrc(self.bus, "sta", STA, ["encrypt-read", "notify"], on_read=lambda: self._status)
         self.mot = _Chrc(self.bus, "mot", MOT, ["notify"])
@@ -169,59 +164,19 @@ class Peripheral:
         return self.mot.notifying and bool(self._connected)
 
     def run(self) -> None:
+        self._first_setup()
         self.bus.add_signal_receiver(self._device_changed, dbus_interface=PROPS, signal_name="PropertiesChanged",
                                      arg0="org.bluez.Device1", path_keyword="path")
         self.bus.add_signal_receiver(self._interfaces_added, dbus_interface=OM, signal_name="InterfacesAdded")
         self.bus.add_signal_receiver(self._interfaces_removed, dbus_interface=OM, signal_name="InterfacesRemoved")
         self.bus.add_signal_receiver(self._bluez_owner, dbus_interface="org.freedesktop.DBus",
                                      signal_name="NameOwnerChanged", arg0=BLUEZ)
-        self._try_start()
-        GLib.timeout_add_seconds(5, lambda: self._try_start() or True)      # a no-op once set up
         GLib.timeout_add_seconds(15, self._health)
         GLib.MainLoop().run()
 
     # ---- set-up --------------------------------------------------------------------------------------------
     def _adapter_props(self):
         return dbus.Interface(self.bus.get_object(BLUEZ, HCI), PROPS)
-
-    def _adapter_present(self) -> bool:
-        try:
-            self._adapter_props().GetAll("org.bluez.Adapter1")
-            return True
-        except dbus.exceptions.DBusException:
-            return False
-
-    def _try_start(self) -> bool:
-        """Set up once the adapter is there. Returns True to be called again (GLib timer)."""
-        if self._ready:
-            return False
-        if not self._adapter_present():
-            self._adapter_missing()
-            return True
-        try:
-            self._first_setup()
-        except dbus.exceptions.DBusException as e:
-            log("set-up failed, will retry:", e)
-            return True
-        self._ready = True
-        return False
-
-    def _adapter_missing(self):
-        self._ready = False                  # after a driver reload the mgmt settings must be sent again
-        if self._watch.seen(False):
-            if not self._resetting:
-                self._resetting = True
-                threading.Thread(target=self._reset, daemon=True).start()
-        elif not self._said_waiting:
-            self._said_waiting = True
-            log("waiting for the Bluetooth adapter")
-
-    def _reset(self):
-        try:
-            btreset.reset(log)
-        finally:
-            self._resetting = False
-        # bluetoothd restarting brings us back through _bluez_owner; the 5 s timer covers the rest.
 
     def _first_setup(self):
         for what, pkt in (("secure connections off", mgmt.set_secure_connections(0, False)),
@@ -235,7 +190,6 @@ class Peripheral:
         props.Set("org.bluez.Adapter1", "Powered", dbus.Boolean(False))     # clears the kernel's stale advertising data
         time.sleep(1)
         self._register()
-        log("Bluetooth adapter ready")
 
     def _register(self):
         """(Re)register agent, GATT service and advertisement. Safe to call again at any time."""
@@ -279,14 +233,6 @@ class Peripheral:
 
     def _health(self):
         """The adapter sometimes re-initialises and silently drops our advertisement; put it back."""
-        present = self._adapter_present()
-        if present:
-            self._watch.seen(True)
-            self._said_waiting = False
-        else:
-            self._adapter_missing()
-        if not present or not self._ready:
-            return True
         self._sync_connected()
         try:
             active = self._adapter_props().Get("org.bluez.LEAdvertisingManager1", "ActiveInstances")
@@ -302,12 +248,12 @@ class Peripheral:
             self._sync_connected()
         if str(path) == HCI and "org.bluez.GattManager1" in interfaces:
             log("adapter came back, registering again")
-            GLib.timeout_add(500, lambda: (self._register() if self._ready else self._try_start()) and False)
+            GLib.timeout_add(500, lambda: self._register() and False)
 
     def _bluez_owner(self, name, old, new):
         if new:
             log("bluetoothd restarted, registering again")
-            GLib.timeout_add(1500, lambda: (self._register() if self._ready else self._try_start()) and False)
+            GLib.timeout_add(1500, lambda: self._register() and False)
 
     # ---- phones ----------------------------------------------------------------------------------------------
     def _sync_connected(self):
