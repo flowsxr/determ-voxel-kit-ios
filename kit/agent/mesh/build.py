@@ -6,11 +6,14 @@ Steps:
   1. work out where the camera was for each still (depth frame + colour picture, ten a second): the gyroscope gives
      the turn between frames, and matching each depth frame to a recent key frame (ICP) gives the rest
   2. fuse a coarse model and re-align every frame against it, which takes out most of the drift
-  3. fuse every frame, with its colours, into a fine model (TSDF) and take the surface out as triangles
-  4. tidy: drop floating crumbs, thin the triangles to what a phone draws easily, stand the model upright
+  3. fuse every frame, with its colours, into a fine model (TSDF)
+  4. close the gaps the depth camera leaves in floors, ceilings and walls, and fuse those in too (surface.py)
+  5. take the surface out as triangles, drop floating crumbs, press the flat parts flat, stand the model upright
+  6. paint it from the colour stills into one photo texture (texture.py), where this machine can
 
-Writes <rec>/mesh/mesh.bin (see geometry.write_mesh) and <rec>/mesh/info.json. Progress goes to stdout as lines
-"PROGRESS <percent> <what>". Python 3.8, numpy, Open3D (processor only on this kit), Pillow."""
+Writes into <rec>/mesh: mesh.bin (colour per corner, see geometry.write_mesh), model.glb (photo texture, when step 6
+ran), surface.npz and poses.npz (what pack.py needs) and info.json. Progress goes to stdout as lines "PROGRESS <percent> <what>". Python 3.8, numpy, Open3D
+(processor only on this kit), Pillow; torch for step 6."""
 import argparse
 import json
 import mmap
@@ -25,11 +28,13 @@ import open3d as o3d
 from PIL import Image
 
 from . import geometry as g
+from . import glb, surface, texture
 from ..mahony import ACCEL, Mahony
 
 T0 = time.time()
 IMU_TO_DEPTH = [[0, -1, 0], [0.1045, 0, 0.9945], [-0.9945, 0, 0.1045]]      # this camera model's, if the file lacks it
 MAX_TRIANGLES = 400_000          # a phone draws this smoothly and the file stays near 10 MB
+TEXTURED_TRIANGLES = 150_000     # the textured model needs fewer: the photo carries the detail
 
 
 class BuildError(Exception):
@@ -221,7 +226,7 @@ def extent(R, poses, ids):
     return float(np.max(hi - lo)) if np.isfinite(lo).all() else 0.0
 
 
-def build(rec, voxel=None, passes=1, out=None):
+def build(rec, voxel=None, passes=1, out=None, fill=True, textured=True, texture_size=None):
     try:
         R = Recording(rec)
     except (OSError, ValueError, KeyError) as e:
@@ -243,29 +248,76 @@ def build(rec, voxel=None, passes=1, out=None):
     log("fusing %d of them at %.0f mm" % (len(ids), voxel * 1000))
     for _ in range(passes):
         refine(R, poses, ids)
-    vol = fuse(R, poses, ids, voxel, max(0.03, voxel * 4), True, 60, 88, "Building the surface")
-    progress(88, "Taking out the surface")
+    vol = fuse(R, poses, ids, voxel, max(0.03, voxel * 4), True, 60, 76, "Building the surface")
+    progress(76, "Closing gaps")
     mesh = vol.extract_triangle_mesh()
     log("raw mesh %d triangles" % len(mesh.triangles))
     if len(mesh.triangles) == 0:
         raise BuildError("no surface came out of this recording")
-    tc, tn, _ = mesh.cluster_connected_triangles()
-    tn = np.asarray(tn)
-    mesh.remove_triangles_by_mask(tn[np.asarray(tc)] < max(200, tn.max() // 200))        # floating crumbs
+    found, closed = [], 0.0
+    if fill:
+        mesh.compute_vertex_normals()
+        P, N = np.asarray(mesh.vertices), np.asarray(mesh.vertex_normals)
+        found = surface.planes(P, N)
+        views = ((poses[i][:3, 3], R.points(R.depth(i), 6) @ poses[i][:3, :3].T + poses[i][:3, 3]) for i in ids[::2])
+        gaps = surface.patches(P, N, found, up, views, colours=np.asarray(mesh.vertex_colors))
+        closed = sum(p["area_m2"] for p in gaps)
+        if gaps:
+            surface.fuse_patches(vol, gaps, R.K, R.w, R.h)
+            mesh = vol.extract_triangle_mesh()
+        log("%d flat surfaces; closed %.1f m2 of gaps in them" % (len(found), closed))
+    del vol
+    progress(80, "Tidying")
+    tc, _, ta = mesh.cluster_connected_triangles()
+    ta = np.asarray(ta)
+    mesh.remove_triangles_by_mask(ta[np.asarray(tc)] < max(0.05, 0.002 * ta.max()))       # floating crumbs
     mesh.remove_unreferenced_vertices()
-    if len(mesh.triangles) > MAX_TRIANGLES:
-        progress(92, "Thinning the triangles")
-        mesh = mesh.simplify_quadric_decimation(MAX_TRIANGLES)
-    progress(97, "Saving")
-    vertices, _ = g.upright(np.asarray(mesh.vertices), up)
-    colours = (np.asarray(mesh.vertex_colors) * 255).clip(0, 255).astype(np.uint8)
+    if found:
+        mesh.compute_vertex_normals()
+        mesh.vertices = o3d.utility.Vector3dVector(surface.flatten(mesh.vertices, mesh.vertex_normals, found))
     out = out or os.path.join(rec, "mesh")
     os.makedirs(out, exist_ok=True)
+    info = {"frames": tracked, "fused": len(ids), "left_out": lost, "path_m": round(float(path), 2), "voxel_mm": voxel * 1000,
+            "flat_surfaces": len(found), "gaps_closed_m2": round(closed, 1)}
+
+    # the photo-textured model
+    glb_path = os.path.join(out, "model.glb")
+    if os.path.exists(glb_path):
+        os.remove(glb_path)                               # never leave an older model beside a newer mesh
+    if len(mesh.triangles) > MAX_TRIANGLES:
+        progress(81, "Thinning the triangles")
+        mesh = mesh.simplify_quadric_decimation(MAX_TRIANGLES)       # once, and the lighter surface below starts from this
+
+    # the lighter surface the texture goes on, kept as measured (not yet stood upright) so that a machine with more
+    # memory can paint it again, more sharply, from the same stills (see pack.py)
+    light = mesh.simplify_quadric_decimation(TEXTURED_TRIANGLES) if len(mesh.triangles) > TEXTURED_TRIANGLES else o3d.geometry.TriangleMesh(mesh)
+    light.remove_degenerate_triangles()
+    light.remove_unreferenced_vertices()
+    light.compute_vertex_normals()
+    np.savez(os.path.join(out, "surface.npz"), V=np.asarray(light.vertices, np.float32), F=np.asarray(light.triangles, np.int32),
+             N=np.asarray(light.vertex_normals, np.float32), C=(np.asarray(light.vertex_colors) * 255).astype(np.uint8))
+    if textured:
+        try:
+            V, F, uv, N, jpeg, tinfo = texture.build(light, rec, R.cal, {i: poses[i] for i in ids}, size=texture_size, log=log,
+                                                     progress=lambda f: progress(82 + int(14 * f), "Painting from the photos"))
+            Vu, turn = g.upright(V, up)
+            glb.write(glb_path, Vu, F, uv, jpeg, (N @ turn.T).astype(np.float32))
+            info.update(tinfo, textured=True, glb_bytes=os.path.getsize(glb_path), glb_triangles=int(len(F)))
+            log("wrote %s (%.1f MB)" % (glb_path, os.path.getsize(glb_path) / 1e6))
+            del V, F, uv, N, jpeg
+        except texture.TextureUnavailable as e:
+            info.update(textured=False, textured_why=str(e))
+            log("no photo texture: %s" % e)
+    del light
+
+    progress(98, "Saving")
+    vertices, _ = g.upright(np.asarray(mesh.vertices), up)
+    colours = (np.asarray(mesh.vertex_colors) * 255).clip(0, 255).astype(np.uint8)
     g.write_mesh(os.path.join(out, "mesh.bin"), vertices, colours, np.asarray(mesh.triangles))
     size = vertices.max(0) - vertices.min(0)
-    info = {"vertices": len(vertices), "triangles": len(mesh.triangles), "frames": tracked, "fused": len(ids), "left_out": lost,
-            "path_m": round(float(path), 2), "size_m": [round(float(s), 2) for s in size], "voxel_mm": voxel * 1000,
-            "seconds": round(time.time() - T0, 1), "bytes": os.path.getsize(os.path.join(out, "mesh.bin"))}
+    info.update(vertices=len(vertices), triangles=len(mesh.triangles), size_m=[round(float(s_), 2) for s_ in size],
+                area_m2=round(float(mesh.get_surface_area()), 1), seconds=round(time.time() - T0, 1),
+                bytes=os.path.getsize(os.path.join(out, "mesh.bin")))
     np.savez(os.path.join(out, "poses.npz"), ids=np.array(ids), T=np.stack([poses[i] for i in ids]), up=up)
     with open(os.path.join(out, "info.json.part"), "w") as f:
         json.dump(info, f)
@@ -281,9 +333,12 @@ if __name__ == "__main__":
     ap.add_argument("--voxel", type=float, default=None, help="surface resolution in metres (default: by length)")
     ap.add_argument("--passes", type=int, default=1, help="rounds of re-aligning frames against the fused model")
     ap.add_argument("--out", help="folder to write into (default: <recording>/mesh)")
+    ap.add_argument("--no-fill", action="store_true", help="leave the gaps in floors, ceilings and walls open")
+    ap.add_argument("--no-texture", action="store_true", help="colour per corner only, no photo texture")
+    ap.add_argument("--texture-size", type=int, default=None, help="texture width in pixels (default: by surface area)")
     a = ap.parse_args()
     try:
-        build(a.rec, a.voxel, a.passes, a.out)
+        build(a.rec, a.voxel, a.passes, a.out, not a.no_fill, not a.no_texture, a.texture_size)
     except BuildError as e:
         print("ERROR %s" % e, flush=True)                  # the one line the agent shows to the person
         sys.exit(1)

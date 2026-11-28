@@ -17,7 +17,10 @@ import numpy as np
 import open3d as o3d
 import torch
 import trimesh
-import xatlas
+try:
+    import xatlas
+except ImportError:
+    xatlas = None                      # not available on the kit: Open3D's own layout is used instead
 from PIL import Image
 
 from kit.agent.mesh import build as b
@@ -47,11 +50,15 @@ if __name__ == "__main__":
     ap.add_argument("--size", type=int, default=8192)
     ap.add_argument("--out")
     ap.add_argument("--all-stills", action="store_true", help="paint from every still the camera was followed for, not only the fused ones")
+    ap.add_argument("--o3d-layout", action="store_true", help="use Open3D's texture layout even when xatlas is there")
+    ap.add_argument("--partitions", type=int, default=6)
     ap.add_argument("--faces", type=int, default=150000, help="triangles in the textured model (the photo carries the detail)")
     a = ap.parse_args()
     out = a.out or os.path.join(a.rec, "mesh_tex")
     dev = torch.device("cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu")
     print("painting on:", dev, flush=True)
+    if dev.type == "mps":
+        torch.set_num_threads(1)       # on the Mac, torch and Open3D each bring their own thread library and can lock up
 
     # ---- 1. the kit's normal build, catching the surface before it is stood upright ----
     caught = {}
@@ -86,16 +93,24 @@ if __name__ == "__main__":
     V, F, VN = np.asarray(mesh.vertices), np.asarray(mesh.triangles), np.asarray(mesh.vertex_normals)
     stage("thin to %d triangles" % len(F), t)
     t = time.time()
-    atlas = xatlas.Atlas()
-    atlas.add_mesh(V.astype(np.float32), F.astype(np.uint32))
-    po = xatlas.PackOptions()
-    po.resolution, po.padding, po.bilinear, po.blockAlign = a.size, 2, True, False
-    atlas.generate(xatlas.ChartOptions(), po)
-    vmap, tris, uv = atlas[0]
     S = a.size
-    stage("texture layout (%d patches)" % atlas.chart_count, t)
+    if xatlas is not None and not a.o3d_layout:
+        atlas = xatlas.Atlas()
+        atlas.add_mesh(V.astype(np.float32), F.astype(np.uint32))
+        po = xatlas.PackOptions()
+        po.resolution, po.padding, po.bilinear, po.blockAlign = a.size, 2, True, False
+        atlas.generate(xatlas.ChartOptions(), po)
+        vmap, tris, uv = atlas[0]
+        stage("texture layout, xatlas (%d patches)" % atlas.chart_count, t)
+        px = uv * np.array([atlas.width, atlas.height]) * (S / max(atlas.width, atlas.height))
+    else:
+        tmesh = o3d.t.geometry.TriangleMesh.from_legacy(mesh)
+        _, charts, _ = tmesh.compute_uvatlas(size=S, gutter=2.0, max_stretch=0.25, parallel_partitions=a.partitions)
+        uv = tmesh.triangle.texture_uvs.numpy().reshape(-1, 2).astype(np.float32)     # three corners per triangle
+        vmap, tris = F.reshape(-1), np.arange(len(F) * 3, dtype=np.uint32).reshape(-1, 3)
+        stage("texture layout, Open3D (%d patches)" % charts, t)
+        px = uv * S
     P3, N3 = V[vmap].astype(np.float32), VN[vmap].astype(np.float32)
-    px = uv * np.array([atlas.width, atlas.height]) * (S / max(atlas.width, atlas.height))
 
     # ---- 3. which triangle owns each texel ----
     t = time.time()
@@ -106,20 +121,24 @@ if __name__ == "__main__":
     ty, tx = np.nonzero(owner >= 0)
     f = owner[ty, tx]
     del owner
-    A, B, C = px[tris[f, 0]], px[tris[f, 1]], px[tris[f, 2]]
-    q = np.stack([tx + 0.5, ty + 0.5], 1)
-    v0, v1, v2 = B - A, C - A, q - A
-    den = v0[:, 0] * v1[:, 1] - v1[:, 0] * v0[:, 1]
-    den[np.abs(den) < 1e-9] = 1e-9
-    b1 = np.clip((v2[:, 0] * v1[:, 1] - v1[:, 0] * v2[:, 1]) / den, 0, 1)
-    b2 = np.clip((v0[:, 0] * v2[:, 1] - v2[:, 0] * v0[:, 1]) / den, 0, 1)
-    b0 = np.clip(1 - b1 - b2, 0, 1)
-    bary = (np.stack([b0, b1, b2], 1) / (b0 + b1 + b2)[:, None]).astype(np.float32)
-    del A, B, C, q, v0, v1, v2, den, b0, b1, b2
-    pos = (P3[tris[f]] * bary[:, :, None]).sum(1).astype(np.float32)
-    nrm = (N3[tris[f]] * bary[:, :, None]).sum(1)
-    nrm = (nrm / np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-9)).astype(np.float32)
-    del bary, f
+    ty, tx = ty.astype(np.int32), tx.astype(np.int32)
+    pos, nrm = np.empty((len(f), 3), np.float32), np.empty((len(f), 3), np.float32)
+    for c0 in range(0, len(f), 4_000_000):                   # in pieces: all at once needs more memory than the kit has
+        c = slice(c0, c0 + 4_000_000)
+        tf = tris[f[c]]
+        A, B, C = px[tf[:, 0]], px[tf[:, 1]], px[tf[:, 2]]
+        q = np.stack([tx[c] + 0.5, ty[c] + 0.5], 1)
+        v0, v1, v2 = B - A, C - A, q - A
+        den = v0[:, 0] * v1[:, 1] - v1[:, 0] * v0[:, 1]
+        den[np.abs(den) < 1e-9] = 1e-9
+        b1 = np.clip((v2[:, 0] * v1[:, 1] - v1[:, 0] * v2[:, 1]) / den, 0, 1)
+        b2 = np.clip((v0[:, 0] * v2[:, 1] - v2[:, 0] * v0[:, 1]) / den, 0, 1)
+        b0 = np.clip(1 - b1 - b2, 0, 1)
+        bary = (np.stack([b0, b1, b2], 1) / (b0 + b1 + b2)[:, None]).astype(np.float32)
+        pos[c] = (P3[tf] * bary[:, :, None]).sum(1)
+        n_ = (N3[tf] * bary[:, :, None]).sum(1)
+        nrm[c] = n_ / np.maximum(np.linalg.norm(n_, axis=1, keepdims=True), 1e-9)
+    del A, B, C, q, v0, v1, v2, den, b0, b1, b2, bary, f, tf, n_
     texel_mm = float(np.sqrt(mesh.get_surface_area() / len(pos)) * 1000)
     stage("texel positions (%.1f M texels, %.1f mm each)" % (len(pos) / 1e6, texel_mm), t)
 
@@ -138,14 +157,16 @@ if __name__ == "__main__":
     acc = torch.zeros((len(pos), 3))
     wsum = torch.zeros(len(pos))
     CH = 3_000_000
-    cell = np.floor(pos / 0.25).astype(np.int64)
-    cell -= cell.min(0)
-    ckey = (cell[:, 0] * 4096 + cell[:, 1]) * 4096 + cell[:, 2]
+    lo = np.floor(pos.min(0) / 0.25)
+    ckey = np.empty(len(pos), np.int64)
+    for c0 in range(0, len(pos), 4_000_000):
+        cell = (np.floor(pos[c0:c0 + 4_000_000] / 0.25) - lo).astype(np.int64)
+        ckey[c0:c0 + 4_000_000] = (cell[:, 0] * 4096 + cell[:, 1]) * 4096 + cell[:, 2]
     order = np.argsort(ckey, kind="stable")
     ukey, start, count = np.unique(ckey[order], return_index=True, return_counts=True)
-    ccen = np.stack([np.add.reduceat(pos[order][:, k], start) / count for k in range(3)], 1)
+    ccen = np.stack([np.add.reduceat(pos[order, k], start) / count for k in range(3)], 1)
     order_t = torch.from_numpy(order)
-    del cell, ckey
+    del cell, ckey, ukey
     Rdc_t, tdc_t = torch.tensor(Rdc, dtype=torch.float32, device=dev), torch.tensor(tdc, dtype=torch.float32, device=dev)
     for n, i in enumerate(stills):
         T = pose[i]
@@ -194,33 +215,42 @@ if __name__ == "__main__":
             acc[tgt] += (col * w[:, None]).cpu()
             wsum[tgt] += w.cpu()
         del sel, img_t, dep
+        if n % 25 == 0:
+            print("[%6.1fs] still %d of %d" % (time.time() - T0, n + 1, len(stills)), flush=True)
         if dev.type == "mps":
             torch.mps.empty_cache()
     painted = (wsum > 0).numpy()
     rgb = (acc / torch.clamp(wsum, min=1e-12)[:, None]).clamp(0, 255).numpy().astype(np.uint8)
     stage("paint from %d stills (%.0f%% of the surface)" % (len(stills), painted.mean() * 100), t)
 
+    del Pt, Nt, acc, wsum, order_t, order, pos, nrm          # make room for the full-size picture
     # ---- 5. fill what no still saw, save ----
     t = time.time()
-    tex = np.zeros((S, S, 3), np.float32)
+    if dev.type == "cuda":
+        torch.cuda.empty_cache()
+    tex = np.zeros((S, S, 3), np.uint8)                      # one colour channel at a time, to fit the kit's memory
     known = np.zeros((S, S), np.float32)
     tex[ty[painted], tx[painted]] = rgb[painted]
     known[ty[painted], tx[painted]] = 1
+    del rgb, ty, tx
     for _ in range(8):
-        num, den_ = cv2.blur(tex * known[:, :, None], (3, 3)), cv2.blur(known, (3, 3))
+        den_ = cv2.blur(known, (3, 3))
         new = (known == 0) & (den_ > 0)
-        tex[new] = num[new] / den_[new][:, None]
+        for c in range(3):
+            num = cv2.blur(tex[:, :, c] * known, (3, 3))
+            tex[:, :, c][new] = np.clip(num[new] / den_[new], 0, 255)
         known[new] = 1
-    lo_c, lo_k = tex * known[:, :, None], known.copy()
+    lo_k = known.copy()
     for size in (S // 4, S // 16, S // 64, 8):
-        c_s = cv2.resize(lo_c, (size, size), interpolation=cv2.INTER_AREA)
         k_s = cv2.resize(lo_k, (size, size), interpolation=cv2.INTER_AREA)
-        fill = cv2.resize(c_s / np.maximum(k_s, 1e-6)[:, :, None], (S, S), interpolation=cv2.INTER_LINEAR)
-        ok_s = cv2.resize((k_s > 0.02).astype(np.float32), (S, S), interpolation=cv2.INTER_NEAREST) > 0
-        new = (known == 0) & ok_s
-        tex[new] = fill[new]
+        new = (known == 0) & (cv2.resize((k_s > 0.02).astype(np.float32), (S, S), interpolation=cv2.INTER_NEAREST) > 0)
+        for c in range(3):
+            c_s = cv2.resize(tex[:, :, c] * lo_k, (size, size), interpolation=cv2.INTER_AREA)
+            fill = cv2.resize(c_s / np.maximum(k_s, 1e-6), (S, S), interpolation=cv2.INTER_LINEAR)
+            tex[:, :, c][new] = np.clip(fill[new], 0, 255)
         known[new] = 1
-    tex = np.clip(tex, 0, 255).astype(np.uint8)[::-1].copy()
+    del known, lo_k, num, den_, fill, new
+    tex = tex[::-1].copy()
     Vup, _ = real_upright(P3, z["up"])           # same turn as the builder; re-centred on this lighter mesh
     buf = io.BytesIO()
     Image.fromarray(tex).save(buf, "JPEG", quality=90)

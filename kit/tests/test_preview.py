@@ -121,6 +121,13 @@ def test_a_built_mesh_and_its_facts_are_served(playback, tmp_path):
     assert r.headers["Access-Control-Allow-Origin"] == "*"
     assert r.read() == b"DMS1" + bytes(range(200))
     assert json.loads(urllib.request.urlopen(playback + "/rec/rec_20261128_000000/mesh.json", timeout=5).read()) == {"triangles": 12}
+    with pytest.raises(urllib.error.HTTPError) as e:                  # built without a photo texture: no model file
+        urllib.request.urlopen(playback + "/rec/rec_20261128_000000/model.glb", timeout=5)
+    assert e.value.code == 404
+    (folder / "model.glb").write_bytes(b"glTF" + bytes(range(96)))
+    r = urllib.request.urlopen(playback + "/rec/rec_20261128_000000/model.glb", timeout=5)
+    assert r.headers["Content-Type"] == "model/gltf-binary" and r.headers["Access-Control-Allow-Origin"] == "*"
+    assert r.read() == b"glTF" + bytes(range(96))
 
 
 def test_a_recording_without_a_mesh_says_so(playback):

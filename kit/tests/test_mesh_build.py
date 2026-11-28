@@ -59,8 +59,13 @@ def recording(tmp_path_factory):
     return make_recording(str(tmp_path_factory.mktemp("rec") / "rec_20261128_000000"))
 
 
-def test_builds_a_coloured_model_and_follows_the_camera(recording):
-    info = b.build(recording)
+@pytest.fixture(scope="module")
+def built(recording):
+    return b.build(recording, texture_size=512)
+
+
+def test_builds_a_coloured_model_and_follows_the_camera(recording, built):
+    info = built
     assert os.path.getsize(os.path.join(recording, "mesh", "mesh.bin")) == info["bytes"] > 100_000
     assert info["triangles"] > 5_000 and info["left_out"] == 0
     assert info["path_m"] == pytest.approx(0.70, abs=0.08), "the camera slid 35 steps of 2 cm"
@@ -73,6 +78,61 @@ def test_builds_a_coloured_model_and_follows_the_camera(recording):
     assert v[:, 1].min() == pytest.approx(0, abs=1e-4) and 0.8 < v[:, 1].max() < 2.6, "upright, standing on the floor"
 
 
+def test_the_build_also_writes_a_photo_textured_model(recording, built):
+    pytest.importorskip("torch")
+    import io
+    info = built
+    raw = open(os.path.join(recording, "mesh", "model.glb"), "rb").read()
+    assert info["textured"] and info["glb_bytes"] == len(raw) and info["texture_px"] == 512
+    magic, version, total = struct.unpack("<III", raw[:12])
+    assert (magic, version, total) == (0x46546C67, 2, len(raw))
+    n = struct.unpack("<I", raw[12:16])[0]
+    doc = json.loads(raw[20:20 + n])
+    blob = raw[20 + n + 8:]
+    acc = doc["accessors"]
+    assert acc[0]["count"] == info["glb_triangles"] * 3 and acc[1]["count"] == acc[2]["count"]
+    assert acc[1]["min"][1] == pytest.approx(0, abs=1e-3), "upright, standing on the floor"
+    view = doc["bufferViews"][doc["images"][0]["bufferView"]]
+    picture = Image.open(io.BytesIO(blob[view["byteOffset"]:view["byteOffset"] + view["byteLength"]]))
+    assert picture.size == (512, 512)
+    uv = np.frombuffer(blob, "<f4", acc[2]["count"] * 2, doc["bufferViews"][acc[2]["bufferView"]]["byteOffset"]).reshape(-1, 2)
+    assert uv.min() >= 0 and uv.max() <= 1
+    px = np.asarray(picture.convert("RGB"))[(uv[:, 1] * 511).astype(int), (uv[:, 0] * 511).astype(int)].astype(float)
+    ratio = np.median(px, 0) / [40, 160, 220]                 # the stills are plain blue; brightness may be lifted
+    assert info["painted_pct"] > 50 and np.ptp(ratio) < 0.15, "painted from the stills: %s, %s" % (info["painted_pct"], ratio)
+
+
+def test_gaps_in_the_walls_and_floor_are_closed(built):
+    info = built
+    assert info["flat_surfaces"] >= 3 and info["gaps_closed_m2"] > 0.05, "the box hides part of the wall and floor behind it"
+
+
+def test_a_cloud_pack_holds_only_what_painting_needs_and_can_be_painted_elsewhere(recording, built, tmp_path):
+    pytest.importorskip("torch")
+    import tarfile
+    from kit.agent.mesh import pack
+    path = str(tmp_path / "pack.tar")
+    assert pack.write(recording, path) == os.path.getsize(path)
+    with tarfile.open(path) as t:
+        names = t.getnames()
+        t.extractall(str(tmp_path / "pack"))
+    stills = [n for n in names if n.startswith("color/")]
+    assert sorted(set(names) - set(stills)) == ["calib.json", "mesh/poses.npz", "mesh/surface.npz"], "no depth frames, no motion data"
+    assert len(stills) == built["fused"] < 36, "only the stills the build used"
+    info = pack.paint(str(tmp_path / "pack"), str(tmp_path / "model.glb"), 512)
+    assert info["painted_pct"] > 50 and info["glb_bytes"] == os.path.getsize(str(tmp_path / "model.glb")) > 10_000
+    assert open(str(tmp_path / "model.glb"), "rb").read(4) == b"glTF"
+
+
+def test_a_recording_with_no_model_cannot_be_packed(recording, tmp_path):
+    import shutil
+    from kit.agent.mesh import pack
+    bare = str(tmp_path / "rec_20261128_000009")
+    shutil.copytree(recording, bare, ignore=shutil.ignore_patterns("mesh"))
+    with pytest.raises(pack.PackError, match="make the 3D model of this recording first"):
+        pack.write(bare, str(tmp_path / "p.tar"))
+
+
 def test_a_recording_cut_short_by_a_power_cut_still_builds(recording, tmp_path):
     """The last line of frames.csv half written, depth.bin ending mid-frame, imu.bin ending mid-sample."""
     import shutil
@@ -83,7 +143,7 @@ def test_a_recording_cut_short_by_a_power_cut_still_builds(recording, tmp_path):
     size = os.path.getsize(os.path.join(cut, "depth.bin"))
     os.truncate(os.path.join(cut, "depth.bin"), size - 5000)
     os.truncate(os.path.join(cut, "imu.bin"), os.path.getsize(os.path.join(cut, "imu.bin")) - 7)
-    info = b.build(cut)
+    info = b.build(cut, textured=False)
     assert info["triangles"] > 5_000 and 30 <= info["frames"] <= 35
 
 
@@ -101,7 +161,7 @@ def test_frames_the_camera_could_not_place_are_left_out_not_guessed(recording, t
         blob += blank
     open(os.path.join(bad, "frames.csv"), "w").write("\n".join(rows))
     open(os.path.join(bad, "depth.bin"), "wb").write(bytes(blob))
-    info = b.build(bad)
+    info = b.build(bad, textured=False)
     assert info["frames"] == 30 and info["triangles"] > 5_000
 
 

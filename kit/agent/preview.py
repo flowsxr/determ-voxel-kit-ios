@@ -124,11 +124,11 @@ def serve(port: int, latest: Callable[[], Optional[bytes]], host: str = "0.0.0.0
 
         def do_GET(self):
             path = self.path.split("?")[0]
-            built = re.fullmatch(r"/rec/(rec_\d{8}_\d{6})/mesh\.(bin|json)", path)
-            if built:                       # the 3D model built on the kit, and the facts about it
-                kind = built.group(2)
-                self._file(os.path.join(rec_root or "", built.group(1), "mesh", "mesh.bin" if kind == "bin" else "info.json"),
-                           "application/octet-stream" if kind == "bin" else "application/json")
+            built = re.fullmatch(r"/rec/(rec_\d{8}_\d{6})/(mesh\.bin|mesh\.json|model\.glb)", path)
+            if built:                       # the 3D model built on the kit (plain and photo-textured), and the facts about it
+                name, kind = {"mesh.bin": ("mesh.bin", "application/octet-stream"), "mesh.json": ("info.json", "application/json"),
+                              "model.glb": ("model.glb", "model/gltf-binary")}[built.group(2)]
+                self._file(os.path.join(rec_root or "", built.group(1), "mesh", name), kind)
                 return
             played = re.fullmatch(r"/rec/(rec_\d{8}_\d{6})/(play\.mjpg|info\.json)", path)
             if played and played.group(2) == "info.json":
