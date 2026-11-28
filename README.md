@@ -99,5 +99,6 @@ Use TestFlight's feedback (shake the phone, or take a screenshot in the app), or
 
 ## Licence
 
-No licence has been chosen yet: the code is here to read and to install on your own kit. The Determ name
-and mark belong to Determ. Inter is bundled under the SIL Open Font License (`app/src/fonts/OFL.txt`).
+Apache License 2.0, see [LICENSE](LICENSE). Copyright 2026 FLOWXR PTE. LTD. The licence covers the code, not
+the Determ name and mark, which belong to Determ and are used here with permission. Inter is bundled under
+the SIL Open Font License (`app/src/fonts/OFL.txt`).
