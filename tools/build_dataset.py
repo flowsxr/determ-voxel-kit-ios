@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Work out where the camera was for every frame of a recording, and build a splat training set from it.
 
-    python3 build_dataset.py [recordings/rec_XXXX] [--frames 450] [--width 1920]
+    python3 tools/build_dataset.py [recordings/rec_XXXX] [--frames 450] [--width 1920]
 
 Replays the recording through the dashboard's depth tracker (depth ICP + gyro), so the camera path comes
 from measured geometry and is in metres. Writes into the recording folder:
@@ -119,7 +119,7 @@ if __name__ == "__main__":
     ap.add_argument("--width", type=int, default=1920, help="shrink training images to at most this width")
     ap.add_argument("--voxel", type=float, default=0.02, help="spacing of the starting points, metres")
     a = ap.parse_args()
-    rec = a.rec or newest(os.path.dirname(os.path.abspath(__file__)))
+    rec = a.rec or newest(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     if not rec:
         raise SystemExit("no recording found in ./recordings")
     poses, sharp, vmap, down = track(rec, a.voxel, lambda m: print(m, flush=True))

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Live IMU tilt view for a Determ Voxel dev kit: a 3D model of the unit that follows the real one.
 
-    python3 imu_viewer.py [--host 192.168.2.2] [--port 8766]
+    python3 tools/imu_viewer.py [--host 192.168.2.2] [--port 8766]
 
 Then open http://127.0.0.1:8766
 

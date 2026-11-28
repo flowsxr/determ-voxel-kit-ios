@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fuse every depth frame of a recording into one precise surface (TSDF fusion), tightening the camera path on the way.
 
-    .venv/bin/python reconstruct.py [recordings/rec_XXXX] [--voxel 0.008] [--passes 2]
+    .venv/bin/python tools/reconstruct.py [recordings/rec_XXXX] [--voxel 0.008] [--passes 2]
 
 This is what a depth camera is good at: thousands of millimetre-accurate depth images averaged into one
 surface. Steps:
@@ -10,7 +10,7 @@ surface. Steps:
      This removes most of the drift the live tracker leaves behind.
   3. fuse all frames at full depth resolution into a fine model and extract the mesh.
 Writes <recording>/recon/: poses.npz (refined), mesh.ply (full detail, world coordinates).
-Then: .venv/bin/python texture_mesh.py   to paint it from the colour stills.
+Then: .venv/bin/python tools/texture_mesh.py   to paint it from the colour stills.
 """
 import argparse
 import glob
@@ -90,11 +90,11 @@ if __name__ == "__main__":
     ap.add_argument("--voxel", type=float, default=0.008, help="final surface resolution in metres")
     ap.add_argument("--passes", type=int, default=2, help="rounds of re-aligning frames against the fused model")
     a = ap.parse_args()
-    here = os.path.dirname(os.path.abspath(__file__))
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     rec = a.rec or max((os.path.dirname(f) for f in glob.glob(os.path.join(here, "recordings", "rec_*", "poses.npz"))),
                        key=os.path.getmtime, default=None)
     if not rec:
-        raise SystemExit("no recording with poses.npz; run: python3 build_dataset.py")
+        raise SystemExit("no recording with poses.npz; run: python3 tools/build_dataset.py")
     R = Recording(rec)
     z = np.load(os.path.join(rec, "poses.npz"))
     poses = dict(zip(z["ids"].tolist(), z["T"].astype(np.float64)))

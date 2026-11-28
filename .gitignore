@@ -14,7 +14,7 @@ ios/build/
 ios/App/Pods/
 ios/App/App/public/
 ios/DerivedData/
-design-handoff/*.zip
+docs/design/*.zip
 app/ios/build/
 app/ios/App/App/public/
 app/ios/DerivedData/

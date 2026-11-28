@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """View an assembled room (scene/scene.glb, made by build_scene.py) in the browser.
 
-    python3 view_scene.py [recordings/rec_XXXX] [--port 8769]
+    python3 tools/view_scene.py [recordings/rec_XXXX] [--port 8769]
 
 Then open http://127.0.0.1:8769 . Drag to orbit, scroll to zoom, right-drag to pan.
 "Scan points" overlays the measured depth points, to check the models against reality.
@@ -76,7 +76,7 @@ if __name__ == "__main__":
     ap.add_argument("rec", nargs="?", help="recording folder (default: newest with scene/)")
     ap.add_argument("--port", type=int, default=8769)
     a = ap.parse_args()
-    here = os.path.dirname(os.path.abspath(__file__))
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     rec = a.rec or max((os.path.dirname(os.path.dirname(f)) for f in glob.glob(os.path.join(here, "recordings", "rec_*", "scene", "scene.glb"))),
                        key=os.path.getmtime, default=None)
     if not rec:

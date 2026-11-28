@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Editable room: move the furniture, change the floor and wall finish, read off the quantities.
 
-    python3 view_demo.py [recordings/rec_XXXX] [--port 8770]
+    python3 tools/view_demo.py [recordings/rec_XXXX] [--port 8770]
 
 Shows <recording>/demo/ (made by build_demo.py). Open http://127.0.0.1:8770 .
 Drag empty space to orbit, scroll to zoom. Click a piece of furniture to select it, drag it to move it.
@@ -277,7 +277,7 @@ if __name__ == "__main__":
     ap.add_argument("rec", nargs="?", help="recording folder (default: newest with demo/)")
     ap.add_argument("--port", type=int, default=8770)
     a = ap.parse_args()
-    here = os.path.dirname(os.path.abspath(__file__))
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     rec = a.rec or max((os.path.dirname(os.path.dirname(f)) for f in glob.glob(os.path.join(here, "recordings", "rec_*", "demo", "demo.json"))),
                        key=os.path.getmtime, default=None)
     if not rec:

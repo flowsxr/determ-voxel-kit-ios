@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """View a refined scan mesh (scans/*_mesh.ply, made by refine_scan.py) in the browser.
 
-    python3 view_mesh.py [scans/room_XXXX_mesh.ply] [--port 8767]
+    python3 tools/view_mesh.py [scans/room_XXXX_mesh.ply] [--port 8767]
 
 With no file it shows the newest mesh. Then open http://127.0.0.1:8767
 Drag to orbit, scroll to zoom, shift-drag to pan. Needs only numpy.
@@ -128,7 +128,7 @@ if __name__ == "__main__":
     ap.add_argument("mesh", nargs="?", help="mesh .ply (default: newest scans/*_mesh.ply)")
     ap.add_argument("--port", type=int, default=8767)
     a = ap.parse_args()
-    here = os.path.dirname(os.path.abspath(__file__))
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     path = a.mesh or max(glob.glob(os.path.join(here, "scans", "*_mesh.ply")), key=os.path.getmtime, default=None)
     if not path:
         raise SystemExit("no mesh found; run refine_scan.py first")

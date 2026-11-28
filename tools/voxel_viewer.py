@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Live RGB / depth / voxel viewer for a Determ Voxel dev kit, for macOS (no Flowbit Capture needed).
 
-    python3 voxel_viewer.py [--host 192.168.2.2] [--port 8765] [--voxel 0.02] [--source direct|flowbit]
+    python3 tools/voxel_viewer.py [--host 192.168.2.2] [--port 8765] [--voxel 0.02] [--source direct|flowbit]
 
 Then open http://127.0.0.1:8765
 
@@ -795,7 +795,7 @@ class Recorder:
             if self.dir:
                 return
             name = time.strftime("rec_%Y%m%d_%H%M%S")
-            d = os.path.join(os.path.dirname(os.path.abspath(__file__)), "recordings", name)
+            d = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "recordings", name)
             os.makedirs(os.path.join(d, "color"))
             with open(os.path.join(d, "calib.json"), "w") as f:
                 kc, kd = K_COLOR.copy(), K_DEPTH.copy()      # the camera's intrinsics scale exactly with resolution
@@ -1055,7 +1055,7 @@ class Viewer:
         if not len(centres):
             return {"ok": False, "error": "nothing scanned yet"}
         import os
-        folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scans")
+        folder = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scans")
         os.makedirs(folder, exist_ok=True)
         path = os.path.join(folder, time.strftime("room_%Y%m%d_%H%M%S.ply"))
         rec = np.zeros(len(centres), dtype=[("x", "<f4"), ("y", "<f4"), ("z", "<f4"), ("r", "u1"), ("g", "u1"), ("b", "u1")])

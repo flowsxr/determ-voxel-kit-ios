@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Paint the fused surface (recon/mesh.ply) with the colour stills, giving a photo-textured model of the room.
 
-    .venv/bin/python texture_mesh.py [recordings/rec_XXXX] [--faces 400000] [--size 8192]
+    .venv/bin/python tools/texture_mesh.py [recordings/rec_XXXX] [--faces 400000] [--size 8192]
 
 Every point of the surface is looked up in each sharp still that saw it (checked against that frame's own
 depth image, so nothing is painted through an object in front), and the views are blended with a strong
 preference for close, head-on, sharp ones. Writes <recording>/recon/room.glb: upright, floor at height 0,
-in metres. View with: python3 view_room.py
+in metres.
 """
 import argparse
 import glob
@@ -39,7 +39,7 @@ if __name__ == "__main__":
     ap.add_argument("--size", type=int, default=8192, help="texture width and height in pixels")
     ap.add_argument("--min-sharp", type=float, default=80, help="ignore stills blurrier than this")
     a = ap.parse_args()
-    here = os.path.dirname(os.path.abspath(__file__))
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     rec = a.rec or max((os.path.dirname(os.path.dirname(f)) for f in glob.glob(os.path.join(here, "recordings", "rec_*", "recon", "mesh.ply"))),
                        key=os.path.getmtime, default=None)
     if not rec:

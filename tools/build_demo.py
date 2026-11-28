@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Turn a textured room scan into an editable room: furniture you can move, walls and floor you can refinish.
 
-    .venv/bin/python build_demo.py [recordings/rec_XXXX]
+    .venv/bin/python tools/build_demo.py [recordings/rec_XXXX]
 
 Needs <recording>/recon/room.glb (reconstruct.py + texture_mesh.py) and <recording>/objects/ (find_objects.py).
 The scanned surface is split into: the floor, the walls, each free-standing piece of furniture (with whatever
 sits on it), and the rest of the room (fixed). Wall pixels that are plain wall, not posters, doors or windows,
 are marked so the viewer can repaint them and keep the real light and shadow.
 Writes <recording>/demo/: room.glb (one mesh, triangles ordered by part), wallmask.png (which texture pixels
-are repaintable wall), demo.json (parts, room rectangle, measurements). View with: python3 view_demo.py
+are repaintable wall), demo.json (parts, room rectangle, measurements). View with: python3 tools/view_demo.py
 """
 import argparse
 import glob
@@ -40,7 +40,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("rec", nargs="?", help="recording folder (default: newest with recon/room.glb)")
     a = ap.parse_args()
-    here = os.path.dirname(os.path.abspath(__file__))
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     rec = a.rec or max((os.path.dirname(os.path.dirname(f)) for f in glob.glob(os.path.join(here, "recordings", "rec_*", "recon", "room.glb"))),
                        key=os.path.getmtime, default=None)
     if not rec:

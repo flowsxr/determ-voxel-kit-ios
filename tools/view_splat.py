@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """View a Gaussian splat (splats/*.ply, trained in the cloud from a recording) in the browser.
 
-    python3 view_splat.py [splats/XXXX.ply] [--port 8768]
+    python3 tools/view_splat.py [splats/XXXX.ply] [--port 8768]
 
 With no file it shows the newest splat. Then open http://127.0.0.1:8768
 Drag to look around, scroll to zoom, right-drag to pan, W A S D / Q E to walk. Needs internet for
@@ -95,7 +95,7 @@ if __name__ == "__main__":
     ap.add_argument("splat", nargs="?", help="splat .ply (default: newest in ./splats)")
     ap.add_argument("--port", type=int, default=8768)
     a = ap.parse_args()
-    here = os.path.dirname(os.path.abspath(__file__))
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     path = a.splat or max(glob.glob(os.path.join(here, "splats", "*.ply")), key=os.path.getmtime, default=None)
     if not path:
         raise SystemExit("no splat found in ./splats")

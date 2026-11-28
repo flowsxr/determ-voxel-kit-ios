@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Turn a saved voxel scan (scans/room_*.ply) into a clean, smooth, coloured surface mesh.
 
-    .venv/bin/python refine_scan.py [scans/room_XXXX.ply] [--detail 9]
+    .venv/bin/python tools/refine_scan.py [scans/room_XXXX.ply] [--detail 9]
 
 With no file it takes the newest scan. Writes <name>_mesh.ply next to it; view it with
-    python3 view_mesh.py      (http://127.0.0.1:8767)
+    python3 tools/view_mesh.py      (http://127.0.0.1:8767)
 
 Steps: drop stray points -> level the room with gravity guessed from the floor/ceiling -> estimate
 surface normals -> Poisson surface reconstruction -> trim the parts Poisson invented -> light smoothing.
@@ -52,7 +52,7 @@ if __name__ == "__main__":
     ap.add_argument("--detail", type=int, default=9, help="Poisson depth: 8 coarse, 9 default, 10 fine and slow")
     ap.add_argument("--triangles", type=int, default=600000, help="simplify the result to about this many triangles")
     a = ap.parse_args()
-    here = os.path.dirname(os.path.abspath(__file__))
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     src = a.scan or max((f for f in glob.glob(os.path.join(here, "scans", "room_*.ply")) if "_mesh" not in f),
                         key=os.path.getmtime, default=None)
     if not src:

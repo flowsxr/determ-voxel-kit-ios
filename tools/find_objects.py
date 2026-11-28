@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Find the objects in a recording and measure each one in 3D.
 
-    .venv/bin/python find_objects.py [recordings/rec_XXXX] [--stills 120]
+    .venv/bin/python tools/find_objects.py [recordings/rec_XXXX] [--stills 120]
 
-Needs <recording>/poses.npz (python3 build_dataset.py makes it). For each sharp still it outlines the
+Needs <recording>/poses.npz (python3 tools/build_dataset.py makes it). For each sharp still it outlines the
 objects (YOLO segmentation), takes the depth points that fall inside each outline, and places them in the
 room with that frame's camera pose. Sightings of the same thing from different frames are merged, and each
 object gets an upright box with real dimensions. Writes <recording>/objects/:
@@ -59,10 +59,10 @@ if __name__ == "__main__":
     ap.add_argument("--model", default="yoloe-11l-seg.pt", help="yoloe-*: any labels (see LABELS); yolo11x-seg.pt: 80 fixed categories")
     ap.add_argument("--conf", type=float, default=0.3)
     a = ap.parse_args()
-    here = os.path.dirname(os.path.abspath(__file__))
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     rec = a.rec or max(glob.glob(os.path.join(here, "recordings", "rec_*")), key=os.path.getmtime, default=None)
     if not rec or not os.path.exists(os.path.join(rec, "poses.npz")):
-        raise SystemExit("no recording with poses.npz found; run: python3 build_dataset.py")
+        raise SystemExit("no recording with poses.npz found; run: python3 tools/build_dataset.py")
     out = os.path.join(rec, "objects")
     os.makedirs(os.path.join(out, "crops"), exist_ok=True)
     for old in glob.glob(os.path.join(out, "crops", "*.*")):

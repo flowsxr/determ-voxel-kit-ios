@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pick the sharpest frames from a recording and undistort them, ready for cloud reconstruction.
 
-    python3 prep_recording.py [recordings/rec_XXXX] [--frames 450]
+    python3 tools/prep_recording.py [recordings/rec_XXXX] [--frames 450]
 
 With no folder it takes the newest recording. Writes <recording>/prep/images/*.jpg (lens distortion
 removed, so they follow a plain pinhole camera) and <recording>/prep/camera.json with that camera.
@@ -19,7 +19,7 @@ if __name__ == "__main__":
     ap.add_argument("rec", nargs="?", help="recording folder (default: newest in ./recordings)")
     ap.add_argument("--frames", type=int, default=450, help="how many frames to keep")
     a = ap.parse_args()
-    here = os.path.dirname(os.path.abspath(__file__))
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     rec = a.rec or max(glob.glob(os.path.join(here, "recordings", "rec_*")), key=os.path.getmtime, default=None)
     if not rec:
         raise SystemExit("no recording found in ./recordings")
