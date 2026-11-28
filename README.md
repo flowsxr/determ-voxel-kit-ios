@@ -4,8 +4,6 @@ An iPhone app for the [Determ](https://determtech.com) Voxel kit, a handheld dep
 Bluetooth, see its colour, depth or live 3D view, record while you walk around a space, play recordings back,
 and build a 3D model of a recording on the kit itself.
 
-Published by FLOWXR PTE. LTD. with Determ's permission to use the Determ name and mark.
-
 **Get the app:** <https://testflight.apple.com/join/kRvvuggp> (TestFlight, iPhone, iOS 15 or later).
 No kit? Tap **Try without a kit** on the first screen.
 
@@ -134,10 +132,6 @@ python3 tools/voxel_viewer.py
 ```
 
 Model weights used by some Mac tools are too large for the repository and are not included.
-
-## Feedback
-
-Use TestFlight's feedback (shake the phone, or take a screenshot in the app), or open an issue.
 
 ## Licence
 
