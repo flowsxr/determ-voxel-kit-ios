@@ -1,0 +1,23 @@
+.venv/
+recordings/
+scans/
+splats/
+node_modules/
+dist/
+__pycache__/
+.DS_Store
+.superpowers/
+.pytest_cache/
+app/ios/App/Pods/
+*.xcuserstate
+ios/build/
+ios/App/Pods/
+ios/App/App/public/
+ios/DerivedData/
+design-handoff/*.zip
+app/ios/build/
+app/ios/App/App/public/
+app/ios/DerivedData/
+# model weights used by the Mac tools: far too large for git
+*.pt
+mobileclip_blt.ts

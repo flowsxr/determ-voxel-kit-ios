@@ -1,0 +1,13 @@
+[Unit]
+Description=Determ Scan agent (Bluetooth control, recording, preview)
+After=bluetooth.service docker.service NetworkManager.service
+Wants=bluetooth.service docker.service
+
+[Service]
+WorkingDirectory=/opt/determ-agent
+ExecStart=/usr/bin/python3 -u -m kit.agent.main
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
