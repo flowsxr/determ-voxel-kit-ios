@@ -14,7 +14,7 @@ once, a Mac to install the kit's half of the app.
 
 1. Connect the kit to the Mac by Ethernet and power it on. It answers at `192.168.2.2`; for another address,
    prefix the commands with `KIT_HOST=<address>`.
-2. Install the agent:
+2. Install everything the app needs:
 
    ```sh
    git clone https://github.com/flowsxr/determ-voxel-kit-ios.git
@@ -22,16 +22,21 @@ once, a Mac to install the kit's half of the app.
    ./kit/install.sh
    ```
 
-   This copies `kit/agent` to `/opt/determ-agent` and runs it as the `determ-agent` service.
-3. Optional: `./kit/install_mesh.sh` for 3D models built on the kit (kit must be online, about 150 MB).
-4. Optional: `./kit/install_texture.sh` for photo-textured models (about 1.3 GB, adds CUDA packages).
+   This checks the kit has the vendor software the agent relies on, copies `kit/agent` to `/opt/determ-agent`,
+   runs it as the `determ-agent` service and waits until the kit shows up over Bluetooth. It then adds 3D model
+   building (about 150 MB; the kit must be online, otherwise it says so and you can run it again later).
+   Run it again at any time to update.
+3. Optional: `./kit/install.sh --texture` also adds photo-textured models (about 1.3 GB, adds CUDA packages).
+   `./kit/install.sh --no-models` installs the agent only.
 
 Open the app, tap **Find my kit** and pick your kit. For the live picture the phone and kit must share a Wi-Fi
 network; the app sends the network password to the kit over Bluetooth.
 
-- While the agent runs, the vendor's Flowbit client is stopped. Only one program can use the camera.
+- While the app uses the camera, the vendor's Flowbit client is stopped. Only one program can use the camera.
 - Recordings are kept on the kit in `/home/determtech/determ_scan/recordings`.
 - `./kit/uninstall.sh` removes the agent and restores Flowbit. Recordings are kept.
+- If the kit's Bluetooth adapter drops out, the agent reloads its driver after 30 seconds. If the app still
+  finds no kit, restart the kit.
 - Anyone near the kit with the app can connect to it. Treat it as a development tool.
 
 ## How it works
